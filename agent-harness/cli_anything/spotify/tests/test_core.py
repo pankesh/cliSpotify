@@ -47,7 +47,7 @@ class TestAppleScriptBridge:
 
     @patch("subprocess.run")
     def test_get_current_track(self, mock_run):
-        raw = "Bohemian Rhapsody||Queen||A Night at the Opera||spotify:track:abc123||354947||spotify:track:abc123||https://art.url||11||false\n"
+        raw = "\x01".join(["Bohemian Rhapsody", "Queen", "A Night at the Opera", "spotify:track:abc123", "354947", "spotify:track:abc123", "https://art.url", "11", "false"]) + "\n"
         mock_run.return_value = self._mock_run(raw)
         from cli_anything.spotify.core.applescript import get_current_track
         track = get_current_track()
@@ -92,13 +92,15 @@ class TestAppleScriptBridge:
         assert "0" in " ".join(script_arg)
 
     @patch("subprocess.run")
-    def test_play_uri_escapes_quotes(self, mock_run):
+    def test_play_uri_passes_uri_as_argv(self, mock_run):
         mock_run.return_value = self._mock_run("")
         from cli_anything.spotify.core.applescript import play_uri
-        play_uri('spotify:track:abc"def')  # URI with quote
-        script_arg = mock_run.call_args[0][0]
-        # Should have escaped the quote
-        assert '\\"' in script_arg[-1]
+        uri = 'spotify:track:abc"def'  # URI with quote — must not be injected into script source
+        play_uri(uri)
+        call_args = mock_run.call_args[0][0]
+        # URI is passed as a separate argv argument after "--", not interpolated into the script
+        assert uri in call_args
+        assert "--" in call_args
 
     @patch("subprocess.run")
     def test_applescript_error_raises(self, mock_run):
@@ -127,7 +129,7 @@ class TestAppleScriptBridge:
     def test_get_full_status_combines(self, mock_run):
         responses = [
             "playing|75|30.0|false|false\n",
-            "My Song||Artist||Album||spotify:track:xyz||200000||spotify:track:xyz||https://art||1||false\n",
+            "\x01".join(["My Song", "Artist", "Album", "spotify:track:xyz", "200000", "spotify:track:xyz", "https://art", "1", "false"]) + "\n",
         ]
         mock_run.side_effect = [
             type("R", (), {"returncode": 0, "stdout": r, "stderr": ""})()
@@ -188,6 +190,43 @@ class TestAuth:
         status = get_auth_status()
         assert status["credentials_configured"] is False
         assert status["token_cached"] is False
+
+    def test_load_credentials_malformed_json(self, tmp_path, monkeypatch):
+        creds_file = tmp_path / "credentials.json"
+        creds_file.write_text("{ not valid json }")
+        monkeypatch.setattr("cli_anything.spotify.core.auth.CREDS_FILE", creds_file)
+        from cli_anything.spotify.core.auth import _load_credentials
+        with pytest.raises(RuntimeError, match="unreadable"):
+            _load_credentials()
+
+    def test_complete_auth_flow_error_url(self, tmp_path, monkeypatch):
+        creds_file = tmp_path / "credentials.json"
+        import json as _json
+        creds_file.write_text(_json.dumps({"client_id": "x", "client_secret": "y", "redirect_uri": "http://localhost:8888/callback"}))
+        monkeypatch.setattr("cli_anything.spotify.core.auth.CREDS_FILE", creds_file)
+        monkeypatch.setattr("cli_anything.spotify.core.auth.CACHE_FILE", tmp_path / "cache")
+        from cli_anything.spotify.core.auth import complete_auth_flow
+        with pytest.raises(RuntimeError, match="authorization denied"):
+            complete_auth_flow("http://localhost:8888/callback?error=access_denied")
+
+    @patch("cli_anything.spotify.core.auth.get_client")
+    def test_get_auth_status_token_error(self, mock_get_client, tmp_path, monkeypatch):
+        creds_file = tmp_path / "credentials.json"
+        cache_file = tmp_path / "cache"
+        import json as _json
+        creds_file.write_text(_json.dumps({"client_id": "x", "client_secret": "y", "redirect_uri": "http://localhost:8888/callback"}))
+        cache_file.write_text("{}")
+        monkeypatch.setattr("cli_anything.spotify.core.auth.CREDS_FILE", creds_file)
+        monkeypatch.setattr("cli_anything.spotify.core.auth.CACHE_FILE", cache_file)
+        monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
+        monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
+        mock_get_client.side_effect = Exception("Token expired")
+        from cli_anything.spotify.core.auth import get_auth_status
+        status = get_auth_status()
+        assert status["credentials_configured"] is True
+        assert status["token_cached"] is True
+        assert "token_error" in status
+        assert "Token expired" in status["token_error"]
 
 
 # ---------------------------------------------------------------------------
@@ -301,6 +340,42 @@ class TestPlayback:
         mock_rep.assert_called_once_with(False)
         assert result["enabled"] is False
 
+    @patch("cli_anything.spotify.core.playback.get_client")
+    def test_add_to_queue_active_device(self, mock_get_client):
+        sp = MagicMock()
+        sp.devices.return_value = {"devices": [
+            {"id": "dev1", "is_active": False},
+            {"id": "dev2", "is_active": True},
+        ]}
+        mock_get_client.return_value = sp
+        from cli_anything.spotify.core.playback import add_to_queue
+        result = add_to_queue("spotify:track:abc")
+        sp.add_to_queue.assert_called_once_with("spotify:track:abc", device_id="dev2")
+        assert "note" not in result
+
+    @patch("cli_anything.spotify.core.playback.get_client")
+    def test_add_to_queue_fallback_device(self, mock_get_client):
+        sp = MagicMock()
+        sp.devices.return_value = {"devices": [
+            {"id": "dev1", "is_active": False},
+        ]}
+        mock_get_client.return_value = sp
+        from cli_anything.spotify.core.playback import add_to_queue
+        result = add_to_queue("spotify:track:abc")
+        sp.add_to_queue.assert_called_once_with("spotify:track:abc", device_id="dev1")
+        assert "note" in result
+        assert result["device_id"] == "dev1"
+
+    @patch("cli_anything.spotify.core.playback.get_client")
+    def test_add_to_queue_no_devices(self, mock_get_client):
+        sp = MagicMock()
+        sp.devices.return_value = {"devices": []}
+        mock_get_client.return_value = sp
+        from cli_anything.spotify.core.playback import add_to_queue
+        result = add_to_queue("spotify:track:abc")
+        sp.add_to_queue.assert_called_once_with("spotify:track:abc", device_id=None)
+        assert "note" not in result
+
 
 # ---------------------------------------------------------------------------
 # search.py tests
@@ -371,6 +446,21 @@ class TestSearch:
         assert "playlists" in results
         assert len(results["tracks"]) == 1
 
+    @patch("cli_anything.spotify.core.search.get_client")
+    def test_get_recommendations_no_seeds_raises(self, mock_get_client):
+        from cli_anything.spotify.core.search import get_recommendations
+        with pytest.raises(ValueError, match="seed"):
+            get_recommendations()
+
+    @patch("cli_anything.spotify.core.search.get_client")
+    def test_search_tracks_missing_api_key(self, mock_get_client):
+        sp = MagicMock()
+        sp.search.return_value = {}  # missing "tracks" key
+        mock_get_client.return_value = sp
+        from cli_anything.spotify.core.search import search_tracks
+        results = search_tracks("test")
+        assert results == []
+
 
 # ---------------------------------------------------------------------------
 # playlist.py tests
@@ -439,6 +529,50 @@ class TestPlaylist:
         result = play_playlist("spotify:playlist:abc")
         mock_play_uri.assert_called_once_with("spotify:playlist:abc")
         assert result["action"] == "play_playlist"
+
+    def test_track_dict_null_track(self):
+        from cli_anything.spotify.core.playlist import _track_dict
+        assert _track_dict({"track": None, "added_at": "2024-01-01"}) == {}
+        assert _track_dict({"track": {"id": None}, "added_at": "2024-01-01"}) == {}
+        assert _track_dict({"added_at": "2024-01-01"}) == {}
+
+    @patch("cli_anything.spotify.core.playlist.get_client")
+    def test_get_playlist_reuses_first_page(self, mock_get_client):
+        sp = MagicMock()
+        track_item = {
+            "track": {"id": "t1", "uri": "spotify:track:t1", "name": "Song", "artists": [{"name": "Artist"}], "album": {"name": "Album"}, "duration_ms": 200000},
+            "added_at": "2024-01-01",
+        }
+        sp.playlist.return_value = {
+            "id": "pl1", "uri": "spotify:playlist:pl1", "name": "My Playlist",
+            "owner": {"display_name": "User"}, "tracks": {"total": 1, "items": [track_item], "next": None},
+            "public": False, "collaborative": False, "description": "",
+        }
+        mock_get_client.return_value = sp
+        from cli_anything.spotify.core.playlist import get_playlist
+        result = get_playlist("pl1", tracks_limit=50)
+        sp.playlist_items.assert_not_called()
+        assert len(result["tracks"]) == 1
+        assert result["tracks"][0]["name"] == "Song"
+
+    @patch("cli_anything.spotify.core.playlist.get_client")
+    def test_get_playlist_fetches_next_page(self, mock_get_client):
+        sp = MagicMock()
+        track_item = {
+            "track": {"id": "t1", "uri": "spotify:track:t1", "name": "Song", "artists": [{"name": "Artist"}], "album": {"name": "Album"}, "duration_ms": 200000},
+            "added_at": "2024-01-01",
+        }
+        sp.playlist.return_value = {
+            "id": "pl1", "uri": "spotify:playlist:pl1", "name": "My Playlist",
+            "owner": {"display_name": "User"}, "tracks": {"total": 200, "items": [track_item], "next": "https://api.spotify.com/next"},
+            "public": False, "collaborative": False, "description": "",
+        }
+        sp.playlist_items.return_value = {"items": [track_item, track_item]}
+        mock_get_client.return_value = sp
+        from cli_anything.spotify.core.playlist import get_playlist
+        result = get_playlist("pl1", tracks_limit=100)
+        sp.playlist_items.assert_called_once()
+        assert len(result["tracks"]) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -550,3 +684,83 @@ class TestCLICommands:
         data = json.loads(result.output)
         assert data["credentials_configured"] is True
         assert data["user"]["display_name"] == "Test User"
+
+    @patch("cli_anything.spotify.core.search.get_client")
+    def test_search_tracks_cli(self, mock_get_client):
+        sp = MagicMock()
+        sp.search.return_value = {"tracks": {"items": [{
+            "id": "t1", "uri": "spotify:track:t1", "name": "Test Track",
+            "artists": [{"name": "Test Artist"}], "album": {"name": "Test Album"},
+            "duration_ms": 200000, "popularity": 70, "explicit": False,
+        }]}}
+        mock_get_client.return_value = sp
+        result = self.runner.invoke(self.cli, ["--json", "search", "tracks", "test"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert len(data) == 1
+        assert data[0]["name"] == "Test Track"
+
+    @patch("cli_anything.spotify.core.search.get_client")
+    def test_search_artists_cli(self, mock_get_client):
+        sp = MagicMock()
+        sp.search.return_value = {"artists": {"items": [{
+            "id": "a1", "uri": "spotify:artist:a1", "name": "Test Artist",
+            "genres": ["rock"], "popularity": 80, "followers": {"total": 5000},
+        }]}}
+        mock_get_client.return_value = sp
+        result = self.runner.invoke(self.cli, ["--json", "search", "artists", "test"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert data[0]["name"] == "Test Artist"
+
+    @patch("cli_anything.spotify.core.search.get_client")
+    def test_search_all_cli(self, mock_get_client):
+        sp = MagicMock()
+        sp.search.return_value = {"tracks": {"items": []}, "artists": {"items": []}, "albums": {"items": []}, "playlists": {"items": []}}
+        mock_get_client.return_value = sp
+        result = self.runner.invoke(self.cli, ["--json", "search", "all", "test"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert "tracks" in data and "artists" in data and "albums" in data and "playlists" in data
+
+    @patch("cli_anything.spotify.core.playlist.get_client")
+    def test_playlist_list_cli(self, mock_get_client):
+        sp = MagicMock()
+        sp.current_user_playlists.return_value = {"items": [{
+            "id": "pl1", "uri": "spotify:playlist:pl1", "name": "My Playlist",
+            "owner": {"display_name": "User"}, "tracks": {"total": 5},
+            "public": False, "collaborative": False, "description": "",
+        }]}
+        mock_get_client.return_value = sp
+        result = self.runner.invoke(self.cli, ["--json", "playlist", "list"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert data[0]["name"] == "My Playlist"
+
+    @patch("cli_anything.spotify.core.playlist.get_client")
+    def test_library_liked_cli(self, mock_get_client):
+        sp = MagicMock()
+        sp.current_user_saved_tracks.return_value = {"items": [{
+            "track": {"id": "t1", "uri": "spotify:track:t1", "name": "Liked Song",
+                      "artists": [{"name": "Artist"}], "album": {"name": "Album"}, "duration_ms": 180000},
+            "added_at": "2024-01-01",
+        }]}
+        mock_get_client.return_value = sp
+        result = self.runner.invoke(self.cli, ["--json", "library", "liked"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert data[0]["name"] == "Liked Song"
+
+    @patch("cli_anything.spotify.core.playlist.get_client")
+    def test_library_recent_cli(self, mock_get_client):
+        sp = MagicMock()
+        sp.current_user_recently_played.return_value = {"items": [{
+            "track": {"id": "t1", "uri": "spotify:track:t1", "name": "Recent Song",
+                      "artists": [{"name": "Artist"}], "album": {"name": "Album"}},
+            "played_at": "2024-01-01T12:00:00Z",
+        }]}
+        mock_get_client.return_value = sp
+        result = self.runner.invoke(self.cli, ["--json", "library", "recent"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert data[0]["name"] == "Recent Song"

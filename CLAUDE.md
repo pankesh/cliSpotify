@@ -76,3 +76,22 @@ When writing tests, patch at the import site, not the definition site:
 ```
 cli-anything-spotify = cli_anything.spotify.spotify_cli:main
 ```
+
+## Swarm Coordination (Default Workflow)
+
+All multi-step or parallel tasks use Claude Flow swarm coordination:
+
+1. **I act as coordinator** — present a plan to the user for approval before any work starts
+2. **`mcp__claude-flow__swarm_init`** — create a named hierarchical swarm
+3. **`mcp__claude-flow__agent_spawn`** — spawn specialized workers with `mode: bypassPermissions` so file edits don't re-prompt the user (approval was given at plan stage)
+4. **`mcp__claude-flow__memory_store/retrieve`** — agents share state and avoid file conflicts through the swarm memory bus
+5. **`mcp__claude-flow__swarm_status`** — I monitor progress and report a clean summary; the user never sees raw sub-agent noise
+
+### When to use this pattern
+- Code reviews → fix cycles (review swarm feeds directly into fix swarm)
+- Any task decomposed into 3+ parallel file edits
+- Tasks where sub-agent coordination or state sharing is needed
+
+### Swarm topology
+- `hierarchical` + `specialized` strategy for most tasks
+- Max 10 agents; coordinator is always the main Claude session
