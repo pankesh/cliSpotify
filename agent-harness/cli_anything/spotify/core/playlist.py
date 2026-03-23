@@ -20,8 +20,9 @@ def _playlist_dict(item: dict) -> dict:
 
 
 def _track_dict(item: dict) -> dict:
-    track = item.get("track") or item
-    if not track:
+    """Map a playlist item wrapper to a track dict. Returns {} for null/local tracks."""
+    track = item.get("track")
+    if not track or not track.get("id"):
         return {}
     return {
         "id": track.get("id", ""),
@@ -45,8 +46,15 @@ def get_playlist(playlist_id: str, tracks_limit: int = 50) -> dict:
     """Get playlist details with tracks."""
     sp = get_client()
     pl = sp.playlist(playlist_id)
-    tracks_raw = sp.playlist_items(playlist_id, limit=tracks_limit)
-    tracks = [_track_dict(t) for t in tracks_raw.get("items", []) if t.get("track")]
+    # Reuse the first page of tracks already in the playlist() response
+    tracks_page = pl.get("tracks", {})
+    items = tracks_page.get("items", [])
+    # Only fetch more if needed and more exist
+    if tracks_limit > len(items) and tracks_page.get("next"):
+        tracks_raw = sp.playlist_items(playlist_id, limit=min(tracks_limit, 100))
+        items = tracks_raw.get("items", [])
+    items = items[:tracks_limit]
+    tracks = [t for t in (_track_dict(i) for i in items) if t]
     return {
         **_playlist_dict(pl),
         "tracks": tracks,

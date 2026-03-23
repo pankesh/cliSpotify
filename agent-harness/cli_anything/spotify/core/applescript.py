@@ -6,13 +6,25 @@ Returns plain Python dicts/primitives for easy JSON serialization.
 """
 
 import subprocess
-import shlex
 
 
 def _run(script: str) -> str:
     """Execute an AppleScript and return its stdout string."""
     result = subprocess.run(
         ["osascript", "-e", script],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"AppleScript error: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def _run_with_args(script_body: str, *args: str) -> str:
+    """Execute an AppleScript that receives data via argv, avoiding string injection."""
+    script = "on run argv\n" + script_body + "\nend run"
+    result = subprocess.run(
+        ["osascript", "-e", script, "--"] + list(args),
         capture_output=True,
         text=True,
     )
@@ -67,7 +79,8 @@ tell application "Spotify"
         set tart to artwork url of t
         set tnum to track number of t
         set tstar to starred of t as string
-        return tname & "||" & tartist & "||" & talbum & "||" & tid & "||" & tdur & "||" & turl & "||" & tart & "||" & tnum & "||" & tstar
+        set sep to (ASCII character 1)
+        return tname & sep & tartist & sep & talbum & sep & tid & sep & tdur & sep & turl & sep & tart & sep & tnum & sep & tstar
     on error
         return ""
     end try
@@ -76,7 +89,7 @@ end tell
     raw = _run(script)
     if not raw:
         return {}
-    parts = raw.split("||")
+    parts = raw.split("\x01")
     return {
         "name": parts[0] if len(parts) > 0 else "",
         "artist": parts[1] if len(parts) > 1 else "",
@@ -102,9 +115,6 @@ def get_full_status() -> dict:
 # ---------------------------------------------------------------------------
 
 def play() -> None:
-    if not is_running():
-        launch()
-        _wait_until_ready()
     _run('tell application "Spotify" to play')
 
 
@@ -141,13 +151,9 @@ def _wait_until_ready(timeout: int = 15) -> None:
 
 def play_uri(uri: str) -> None:
     """Play a Spotify URI (track, album, playlist, artist).
-    Launches Spotify first if it is not already running.
+    Launches Spotify if it is not already running.
     """
-    if not is_running():
-        launch()
-        _wait_until_ready()
-    safe_uri = uri.replace('"', '\\"')
-    _run(f'tell application "Spotify" to play track "{safe_uri}"')
+    _run_with_args('tell application "Spotify" to play track (item 1 of argv)', uri)
 
 
 def set_volume(level: int) -> None:

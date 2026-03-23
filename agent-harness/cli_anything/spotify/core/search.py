@@ -56,25 +56,25 @@ def _playlist_dict(item: dict) -> dict:
 def search_tracks(query: str, limit: int = 10) -> list:
     sp = get_client()
     results = sp.search(q=query, type="track", limit=limit)
-    return [_track_dict(t) for t in results["tracks"]["items"]]
+    return [_track_dict(t) for t in results.get("tracks", {}).get("items", [])]
 
 
 def search_artists(query: str, limit: int = 10) -> list:
     sp = get_client()
     results = sp.search(q=query, type="artist", limit=limit)
-    return [_artist_dict(a) for a in results["artists"]["items"]]
+    return [_artist_dict(a) for a in results.get("artists", {}).get("items", [])]
 
 
 def search_albums(query: str, limit: int = 10) -> list:
     sp = get_client()
     results = sp.search(q=query, type="album", limit=limit)
-    return [_album_dict(a) for a in results["albums"]["items"]]
+    return [_album_dict(a) for a in results.get("albums", {}).get("items", [])]
 
 
 def search_playlists(query: str, limit: int = 10) -> list:
     sp = get_client()
     results = sp.search(q=query, type="playlist", limit=limit)
-    return [_playlist_dict(p) for p in results["playlists"]["items"]]
+    return [_playlist_dict(p) for p in results.get("playlists", {}).get("items", [])]
 
 
 def search_all(query: str, limit: int = 5) -> dict:
@@ -100,6 +100,11 @@ def get_recommendations(
     Get track recommendations based on seeds.
     audio_features: target_energy, target_valence, target_tempo, etc.
     """
+    seed_tracks = seed_tracks or []
+    seed_artists = seed_artists or []
+    seed_genres = seed_genres or []
+    if not (seed_tracks or seed_artists or seed_genres):
+        raise ValueError("At least one seed (--track, --artist, or --genre) is required.")
     sp = get_client()
     kwargs = {"limit": limit}
     if seed_tracks:

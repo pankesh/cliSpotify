@@ -39,7 +39,13 @@ def _load_credentials() -> dict:
     """Load client_id / client_secret from file or environment."""
     creds = {}
     if CREDS_FILE.exists():
-        creds = json.loads(CREDS_FILE.read_text())
+        try:
+            creds = json.loads(CREDS_FILE.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            raise RuntimeError(
+                f"Credentials file is unreadable ({e}). "
+                "Run: cli-anything-spotify auth login"
+            ) from e
 
     client_id = os.environ.get("SPOTIFY_CLIENT_ID") or creds.get("client_id", "")
     client_secret = os.environ.get("SPOTIFY_CLIENT_SECRET") or creds.get("client_secret", "")
@@ -53,14 +59,18 @@ def _load_credentials() -> dict:
 
 
 def save_credentials(client_id: str, client_secret: str, redirect_uri: str = "http://localhost:8888/callback") -> None:
-    """Persist credentials to config file."""
+    """Persist credentials to config file with secure permissions set atomically."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CREDS_FILE.write_text(json.dumps({
+    data = json.dumps({
         "client_id": client_id,
         "client_secret": client_secret,
         "redirect_uri": redirect_uri,
-    }, indent=2))
-    CREDS_FILE.chmod(0o600)
+    }, indent=2).encode()
+    fd = os.open(str(CREDS_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
 
 
 def clear_credentials() -> None:
@@ -102,6 +112,7 @@ def get_auth_status() -> dict:
     has_token = CACHE_FILE.exists()
 
     user_info = {}
+    token_error = None
     if has_creds and has_token:
         try:
             sp = get_client()
@@ -112,16 +123,18 @@ def get_auth_status() -> dict:
                 "email": me.get("email"),
                 "product": me.get("product"),
             }
-        except Exception:
-            pass
+        except Exception as e:
+            token_error = str(e)
 
-    return {
+    result = {
         "credentials_configured": has_creds,
         "token_cached": has_token,
-        "client_id": creds["client_id"][:8] + "..." if has_creds else None,
         "redirect_uri": creds["redirect_uri"],
         "user": user_info,
     }
+    if token_error:
+        result["token_error"] = token_error
+    return result
 
 
 def initiate_auth_flow(client_id: str, client_secret: str, redirect_uri: str = "http://localhost:8888/callback") -> str:
@@ -143,6 +156,14 @@ def initiate_auth_flow(client_id: str, client_secret: str, redirect_uri: str = "
 
 def complete_auth_flow(response_url: str) -> dict:
     """Complete OAuth flow by exchanging the redirected URL for a token."""
+    from urllib.parse import urlparse, parse_qs
+    parsed = urlparse(response_url)
+    params = parse_qs(parsed.query)
+    if "error" in params:
+        raise RuntimeError(
+            f"Spotify authorization denied: {params['error'][0]}. "
+            "Please retry: cli-anything-spotify auth login"
+        )
     creds = _load_credentials()
     auth_manager = SpotifyOAuth(
         client_id=creds["client_id"],

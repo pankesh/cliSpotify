@@ -23,6 +23,23 @@ from cli_anything.spotify.utils.formatters import (
 )
 
 
+def _handle_error(e: Exception) -> None:
+    """Print a context-aware error message based on exception type."""
+    try:
+        from spotipy.exceptions import SpotifyException
+        if isinstance(e, SpotifyException):
+            if e.http_status == 401:
+                error("Authentication required. Run: cli-anything-spotify auth login")
+            elif e.http_status == 403:
+                error("Permission denied — Spotify Premium may be required for this action.")
+            else:
+                error(f"Spotify API error ({e.http_status}): {e.msg}")
+            return
+    except ImportError:
+        pass
+    error(str(e))
+
+
 # ---------------------------------------------------------------------------
 # Root CLI
 # ---------------------------------------------------------------------------
@@ -65,7 +82,7 @@ def playback_status(ctx):
         else:
             format_status(status)
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -82,7 +99,7 @@ def playback_play(ctx, uri):
         else:
             success(f"Playing{' ' + uri if uri else ''}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -98,7 +115,7 @@ def playback_pause(ctx):
         else:
             success("Paused")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -114,7 +131,7 @@ def playback_toggle(ctx):
         else:
             success(f"Playback: {result['new_state']}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -130,7 +147,7 @@ def playback_next(ctx):
         else:
             success("Skipped to next track")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -146,7 +163,7 @@ def playback_prev(ctx):
         else:
             success("Went to previous track")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -163,7 +180,7 @@ def playback_volume(ctx, level):
         else:
             success(f"Volume set to {level}%")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -180,7 +197,7 @@ def playback_seek(ctx, position):
         else:
             success(f"Seeked to {position:.1f}s")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -198,7 +215,7 @@ def playback_shuffle(ctx, state):
         else:
             success(f"Shuffle {'enabled' if enabled else 'disabled'}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -216,7 +233,7 @@ def playback_repeat(ctx, state):
         else:
             success(f"Repeat {'enabled' if enabled else 'disabled'}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -237,7 +254,7 @@ def playback_devices(ctx):
                 active = " [green]● ACTIVE[/green]" if d["is_active"] else ""
                 console.print(f"  [{d['type']}] {d['name']}{active}  [dim]{d['id']}[/dim]  vol={d['volume']}%")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -254,7 +271,7 @@ def playback_transfer(ctx, device_id):
         else:
             success(f"Transferred playback to {device_id}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -282,7 +299,7 @@ def queue_add(ctx, uri):
         else:
             success(f"Added {uri} to queue")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -311,7 +328,7 @@ def search_tracks(ctx, query, limit):
         else:
             format_tracks(tracks, title=f'Tracks: "{query}"')
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -329,7 +346,7 @@ def search_artists(ctx, query, limit):
         else:
             format_artists(artists, title=f'Artists: "{query}"')
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -347,7 +364,7 @@ def search_albums(ctx, query, limit):
         else:
             format_albums(albums, title=f'Albums: "{query}"')
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -365,7 +382,7 @@ def search_playlists(ctx, query, limit):
         else:
             format_playlists(playlists, title=f'Playlists: "{query}"')
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -386,7 +403,7 @@ def search_all(ctx, query, limit):
             format_albums(results["albums"], title="Albums")
             format_playlists(results["playlists"], title="Playlists")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -411,7 +428,7 @@ def search_recommend(ctx, track, artist, genre, limit):
         else:
             format_tracks(tracks, title="Recommendations")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -439,7 +456,7 @@ def playlist_list(ctx, limit):
         else:
             format_playlists(playlists, title="Your Playlists")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -461,7 +478,7 @@ def playlist_show(ctx, playlist_id, limit):
             console.print(f"[dim]{data['total_tracks']} tracks  ·  URI: {data['uri']}[/dim]\n")
             format_tracks(data.get("tracks", []))
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -480,7 +497,7 @@ def playlist_create(ctx, name, description, public):
         else:
             success(f"Created playlist '{data['name']}'  URI: {data['uri']}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -498,7 +515,7 @@ def playlist_add(ctx, playlist_id, uris):
         else:
             success(f"Added {len(uris)} track(s) to playlist {playlist_id}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -516,7 +533,7 @@ def playlist_remove(ctx, playlist_id, uris):
         else:
             success(f"Removed {len(uris)} track(s) from playlist {playlist_id}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -533,7 +550,7 @@ def playlist_play(ctx, uri):
         else:
             success(f"Playing playlist {uri}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -562,7 +579,7 @@ def library_liked(ctx, limit, offset):
         else:
             format_tracks(tracks, title="Liked Songs")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -579,7 +596,7 @@ def library_like(ctx, track_id):
         else:
             success(f"Liked track {track_id}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -596,7 +613,7 @@ def library_unlike(ctx, track_id):
         else:
             success(f"Unliked track {track_id}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -613,7 +630,7 @@ def library_recent(ctx, limit):
         else:
             format_tracks(tracks, title="Recently Played")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -633,7 +650,7 @@ def library_top_tracks(ctx, time_range, limit):
         else:
             format_tracks(tracks, title=f"Top Tracks ({time_range})")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -653,7 +670,7 @@ def library_top_artists(ctx, time_range, limit):
         else:
             format_artists(artists, title=f"Top Artists ({time_range})")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -695,7 +712,7 @@ def auth_login(ctx, client_id, client_secret, redirect_uri):
         else:
             success("Authenticated successfully!")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -711,7 +728,7 @@ def auth_logout(ctx):
         else:
             success("Logged out and credentials cleared")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -735,8 +752,10 @@ def auth_status(ctx):
                 console.print(f"  Account type: [dim]{user.get('product')}[/dim]")
             if not creds_ok:
                 info("Run: cli-anything-spotify auth login")
+            elif status_data.get("token_error"):
+                info(f"Token validation failed: {status_data['token_error']}")
     except Exception as e:
-        error(str(e))
+        _handle_error(e)
         sys.exit(1)
 
 
@@ -787,17 +806,14 @@ def repl_cmd(ctx):
 
         try:
             args = shlex.split(line)
-            # Invoke the CLI with accumulated json context
-            from click.testing import CliRunner
-            runner = CliRunner()
             json_flag = ["--json"] if ctx.obj.get("json") else []
-            result = runner.invoke(cli, json_flag + args, catch_exceptions=False)
-            if result.output:
-                print(result.output, end="")
+            cli.main(json_flag + args, standalone_mode=False, obj={"json": ctx.obj.get("json", False)})
         except SystemExit:
             pass
-        except Exception as e:
+        except click.exceptions.UsageError as e:
             error(str(e))
+        except Exception as e:
+            _handle_error(e)
 
 
 # ---------------------------------------------------------------------------

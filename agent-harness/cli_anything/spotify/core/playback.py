@@ -80,15 +80,21 @@ def add_to_queue(uri: str) -> dict:
     # Find an active device
     devices = sp.devices()
     device_id = None
+    used_fallback = False
     for d in devices.get("devices", []):
         if d.get("is_active"):
             device_id = d["id"]
             break
     if not device_id and devices.get("devices"):
         device_id = devices["devices"][0]["id"]
+        used_fallback = True
 
     sp.add_to_queue(uri, device_id=device_id)
-    return {"action": "queue_add", "uri": uri}
+    result = {"action": "queue_add", "uri": uri}
+    if used_fallback and device_id:
+        result["device_id"] = device_id
+        result["note"] = "No active device found; queued to first available device"
+    return result
 
 
 def get_devices() -> list:

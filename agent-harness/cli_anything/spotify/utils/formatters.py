@@ -5,7 +5,7 @@ All CLI commands call these to produce consistent output.
 
 import json
 import sys
-from typing import Any
+from typing import Any, Optional
 
 from rich.console import Console
 from rich.table import Table
@@ -23,7 +23,7 @@ def output_json(data: Any, indent: int = 2) -> None:
     print(json.dumps(data, indent=indent, default=str))
 
 
-def format_duration(ms: int) -> str:
+def format_duration(ms: Optional[int]) -> str:
     """Convert milliseconds to mm:ss string."""
     if not ms:
         return "0:00"
